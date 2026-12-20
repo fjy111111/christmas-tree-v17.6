@@ -23,7 +23,7 @@
 </head>
 <body>
 <canvas id="stage"></canvas>
-<div id="hint">拖动旋转 · 滚轮缩放 · 双击重播</div>
+<div id="hint">拖动旋转 · 滚轮或双指缩放 · 双击重播</div>
 
 <script>
 (function () {
@@ -370,29 +370,83 @@
   /* ================= 相机 / 交互 ================= */
   var rotY = 0.35, rotVel = 0.15, zoom = 1, zoomTarget = 1;
   var SELF_SPIN = 0.15;
-  var dragging = false, lastX = 0, dragVel = 0, lastMoveT = 0;
+  var dragging = false, lastX = 0, dragVel = 0, lastMoveT = 0, lastTapT = 0;
   var T0 = 0;
+  function now2() { return performance.now(); }
+
+  var pointers = {}, pointerCount = 0;
+  var pinchStart = 0, pinchBase = 1, pinching = false;
+  var downX = 0, downY = 0, downT = 0, moved = 0;
+
+  function pdist(a, b) {
+    var dx = a.x - b.x, dy = a.y - b.y;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
 
   cv.addEventListener('pointerdown', function (e) {
-    dragging = true; lastX = e.clientX; dragVel = 0; lastMoveT = performance.now();
-    cv.classList.add('dragging');
-    if (cv.setPointerCapture) cv.setPointerCapture(e.pointerId);
+    pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+    pointerCount++;
+    if (cv.setPointerCapture) { try { cv.setPointerCapture(e.pointerId); } catch (err) {} }
+
+    if (pointerCount === 1) {
+      dragging = true; lastX = e.clientX; dragVel = 0;
+      lastMoveT = performance.now();
+      downX = e.clientX; downY = e.clientY; downT = performance.now(); moved = 0;
+      cv.classList.add('dragging');
+    } else if (pointerCount === 2) {
+      var ids = Object.keys(pointers);
+      pinchStart = pdist(pointers[ids[0]], pointers[ids[1]]) || 1;
+      pinchBase = zoomTarget;
+      pinching = true;
+      dragging = false;
+      cv.classList.remove('dragging');
+    }
   });
+
   cv.addEventListener('pointermove', function (e) {
+    if (!pointers[e.pointerId]) return;
+    pointers[e.pointerId].x = e.clientX;
+    pointers[e.pointerId].y = e.clientY;
+
+    if (pinching && pointerCount >= 2) {
+      var ids = Object.keys(pointers);
+      var d = pdist(pointers[ids[0]], pointers[ids[1]]) || 1;
+      zoomTarget = clamp(pinchBase * (d / pinchStart), 0.62, 1.6);
+      return;
+    }
     if (!dragging) return;
+
     var dx = e.clientX - lastX;
     lastX = e.clientX;
+    moved += Math.abs(dx);
     rotY += dx * 0.0072;
     dragVel = dx * 0.0072 * 60;
     lastMoveT = performance.now();
   });
-  function endDrag() { dragging = false; cv.classList.remove('dragging'); }
-  cv.addEventListener('pointerup', endDrag);
-  cv.addEventListener('pointercancel', endDrag);
+
+  function endPointer(e) {
+    if (pointers[e.pointerId]) { delete pointers[e.pointerId]; pointerCount = Math.max(0, pointerCount - 1); }
+    if (pointerCount < 2) pinching = false;
+    if (pointerCount === 0) {
+      dragging = false;
+      cv.classList.remove('dragging');
+      // 轻点一下（没怎么移动）= 重播
+      if (moved < 6 && performance.now() - downT < 320) {
+        if (now2() - lastTapT < 320) { replay(); lastTapT = 0; }
+        else { lastTapT = now2(); }
+      }
+    }
+  }
+  cv.addEventListener('pointerup', endPointer);
+  cv.addEventListener('pointercancel', endPointer);
+  cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
   cv.addEventListener('wheel', function (e) {
     e.preventDefault();
-    zoomTarget = clamp(zoomTarget * (1 - e.deltaY * 0.0011), 0.62, 1.8);
+    var k = e.deltaMode === 1 ? 0.05 : (e.deltaMode === 2 ? 0.9 : 0.0016);
+    zoomTarget = clamp(zoomTarget * (1 - e.deltaY * k), 0.62, 1.6);
   }, { passive: false });
+
   cv.addEventListener('dblclick', replay);
   window.addEventListener('keydown', function (e) { if (e.key === 'r' || e.key === 'R') replay(); });
   window.addEventListener('resize', function () { resize(); buildTree(); });
@@ -463,8 +517,6 @@
         rotVel += (SELF_SPIN - rotVel) * 0.02;
         rotY += rotVel * 0.016;
       }
-    } else {
-      rotY += dragVel * 0.016;
     }
     zoom += (zoomTarget - zoom) * 0.08;
     cosR = Math.cos(rotY); sinR = Math.sin(rotY);
