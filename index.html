@@ -6,24 +6,66 @@
 <meta name="theme-color" content="#050208">
 <title>Merry Christmas · christmas-tree-v17.6</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #050208; overflow: hidden; }
+  html, body { margin: 0; height: 100%; background: #050208; overflow: hidden; overscroll-behavior: none; }
   body { -webkit-font-smoothing: antialiased; font-family: Georgia, "Times New Roman", "Songti SC", serif; }
+  @font-face {
+    font-family: "FlowScript";
+    src: url("https://fastly.jsdelivr.net/npm/@fontsource/great-vibes@5.0.8/files/great-vibes-latin-400-normal.woff2") format("woff2");
+    font-weight: 400; font-style: normal; font-display: swap;
+  }
   #stage { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
   #stage.dragging { cursor: grabbing; }
   #hint {
     position: fixed; left: 0; right: 0; bottom: max(16px, env(safe-area-inset-bottom));
     text-align: center; pointer-events: none;
     font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: 11px; letter-spacing: .24em; line-height: 1;
-    color: #ffd9ef; opacity: 0; transition: opacity 1.6s ease;
+    font-size: 11px; letter-spacing: .18em; line-height: 1;
+    color: #ffe9dc; opacity: 0; transition: opacity 1.6s ease;
   }
   body.ready #hint { opacity: .38; }
+  #camBtn {
+    position: fixed; left: 16px; bottom: max(14px, env(safe-area-inset-bottom)); z-index: 6;
+    font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 12px; letter-spacing: .06em; line-height: 1;
+    color: #ffe9dc; background: rgba(48,16,34,.5);
+    border: 1px solid rgba(255,196,220,.32); border-radius: 999px;
+    padding: 10px 15px; cursor: pointer; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+    transition: background .25s ease, border-color .25s ease, color .25s ease;
+  }
+  #camBtn:hover { border-color: rgba(255,220,235,.6); }
+  #camBtn.on { background: rgba(255,186,214,.16); border-color: rgba(255,224,238,.65); color: #fff7f0; }
+  #camWrap {
+    position: fixed; left: 16px; bottom: 64px; z-index: 5;
+    width: 168px; height: 126px; border-radius: 14px; overflow: hidden;
+    border: 1px solid rgba(255,206,228,.32); background: #160a14;
+    box-shadow: 0 10px 30px rgba(0,0,0,.45);
+    display: none;
+  }
+  #camWrap.on { display: block; }
+  #camVideo, #camFx {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; transform: scaleX(-1);
+  }
+  #camTip {
+    position: fixed; left: 16px; bottom: max(14px, env(safe-area-inset-bottom)); z-index: 5;
+    margin-bottom: 44px; max-width: 260px;
+    font-family: -apple-system, "PingFang SC", sans-serif; font-size: 11px;
+    line-height: 1.6; color: #ffe6d8; opacity: 0; transition: opacity .5s ease;
+    pointer-events: none;
+  }
+  #camTip.on { opacity: .72; }
   @media (max-width: 520px) { #hint { font-size: 10px; letter-spacing: .14em; } }
 </style>
 </head>
 <body>
 <canvas id="stage"></canvas>
-<div id="hint">拖动旋转 · 滚轮或双指缩放 · 双击重播</div>
+<div id="hint">单指拖动旋转 · 双指缩放 · 双击重播</div>
+<div id="camWrap">
+  <video id="camVideo" playsinline muted></video>
+  <canvas id="camFx"></canvas>
+</div>
+<div id="camTip">抬手左右移动＝转视角 · 上下移动＝俯仰 · 拇指食指捏合＝缩放 · 张开手掌 1 秒＝重播</div>
+<button id="camBtn" type="button">✦ 手势控制（摄像头）</button>
 
 <script>
 (function () {
@@ -76,15 +118,15 @@
     return c;
   }
 
-  // 0 白 / 1 淡粉 / 2 粉 / 3 洋红 / 4 玫红
+  // 0 纯白 / 1 白金 / 2 淡粉 / 3 粉 / 4 浅金
   var SPR = [
-    glowSprite([255, 255, 255], 64, true),
-    glowSprite([255, 222, 244], 64, true),
-    glowSprite([255, 150, 214], 64, false),
-    glowSprite([255, 86, 186], 64, false),
-    glowSprite([226, 58, 148], 64, false)
+    glowSprite([255, 255, 255], 64, true),      // 纯白高光
+    glowSprite([255, 246, 232], 64, true),      // 白金
+    glowSprite([255, 205, 230], 64, false),     // 淡粉
+    glowSprite([255, 146, 202], 64, false),     // 粉
+    glowSprite([255, 224, 178], 64, false)      // 浅金
   ];
-  var HALO = glowSprite([255, 160, 220], 128, false);
+  var HALO = glowSprite([255, 216, 226], 128, false);
 
   /* ================= 树体几何 ================= */
   var TIERS = 8.2;
@@ -105,11 +147,11 @@
   var burst = [];     // 爆散粒子
   var isMobile = false;
 
-  var T_GATHER = 1.10;
-  var T_RIBBON = 3.15;
-  var T_STAR   = 4.35;
-  var T_TITLE  = 5.05;
-  var T_HIT    = 1.22;
+  var T_GATHER = 2.05;    // 尘埃开始汇聚
+  var T_RIBBON = 4.10;
+  var T_STAR   = 5.30;
+  var T_TITLE  = 6.05;
+  var T_HIT    = 1.45;    // 礼物炸开（兼容旧变量名）
 
   function pushDust(arr, x, y, z, o) {
     arr.push({
@@ -140,9 +182,9 @@
       var ang = rnd() * 6.283;
       var cc = rnd();
       pushDust(dust, Math.cos(ang) * rad, y, Math.sin(ang) * rad, {
-        r: rand(3.2, 8.2),
+        r: rand(4.2, 10.4),
         a: rand(0.10, 0.22),
-        c: cc < 0.34 ? 1 : (cc < 0.68 ? 2 : (cc < 0.90 ? 3 : 4)),
+        c: cc < 0.34 ? 1 : (cc < 0.66 ? 2 : (cc < 0.88 ? 3 : 4)),
         sharp: rnd() < 0.26,
         sc: cc < 0.5 ? 0 : 1
       });
@@ -154,7 +196,7 @@
       rad = radiusAt(y) * Math.pow(rnd(), 0.5) * 0.92;
       ang = rnd() * 6.283;
       pushDust(dust, Math.cos(ang) * rad, y, Math.sin(ang) * rad, {
-        r: rand(2.4, 6),
+        r: rand(3.0, 7.4),
         a: rand(0.050, 0.11),
         c: rnd() < 0.5 ? 2 : 3
       });
@@ -175,7 +217,7 @@
         var a2 = ang + rand(-0.05, 0.05);
         var tip = f > 0.80;
         pushDust(dust, Math.cos(a2) * rr, yy, Math.sin(a2) * rr, {
-          r: tip ? rand(4, 9) : rand(2.6, 5.5),
+          r: tip ? rand(5.2, 11) : rand(3.4, 7),
           a: tip ? rand(0.16, 0.34) : rand(0.06, 0.14),
           c: tip ? (rnd() < 0.45 ? 1 : 2) : 2,
           sharp: tip && rnd() < 0.35,
@@ -196,7 +238,7 @@
         var jr = rr2 * rand(0.955, 1.05);
         rim.push({
           x: Math.cos(aa2) * jr, y: yy2 + rand(-0.012, 0.004), z: Math.sin(aa2) * jr,
-          r: rand(5, 9), a: rand(0.07, 0.16),
+          r: rand(6, 11), a: rand(0.07, 0.16),
           delay: T_GATHER + yy2 * 1.0 + rand(0, 0.4),
           dur: rand(0.7, 1.1),
           ph: rand(0, 6.283), sp: rand(0.8, 2.2),
@@ -213,7 +255,7 @@
       var sr3 = radiusAt(sy3) * rand(0.80, 1.05);
       var sa3 = rnd() * 6.283;
       pushDust(dust, Math.cos(sa3) * sr3, sy3, Math.sin(sa3) * sr3, {
-        r: rand(2.2, 5.0),
+        r: rand(2.8, 6.2),
         a: rand(0.35, 0.85),
         c: rnd() < 0.45 ? 0 : 1,
         sharp: true,
@@ -230,7 +272,7 @@
       var br = 0.435 * Math.pow(Math.max(0, 1 - Math.max(0, by)), 0.9) * rand(0.2, 1.15);
       var ba = rnd() * 6.283;
       pushDust(dust, Math.cos(ba) * br, by, Math.sin(ba) * br, {
-        r: rand(4, 10),
+        r: rand(5, 12),
         a: rand(0.03, 0.10),
         c: rnd() < 0.5 ? 2 : 3
       });
@@ -245,7 +287,7 @@
       var r3 = 0.435 * Math.pow(1 - ay, 0.82) * 1.10 + 0.006;
       ribbonPts.push({
         x: Math.cos(aa) * r3, y: ay, z: Math.sin(aa) * r3,
-        r: rand(7, 12), a: rand(0.16, 0.34) * (u > 0.90 ? 0.45 : 1), u: u, ph: rand(0, 6.283)
+        r: rand(9, 15), a: rand(0.14, 0.30) * (u > 0.90 ? 0.45 : 1), u: u, ph: rand(0, 6.283)
       });
     }
 
@@ -256,22 +298,227 @@
       var an = rnd() * 6.283;
       ambient.push({
         x: Math.cos(an) * ar, y: ay2, z: Math.sin(an) * ar,
-        r: rand(2.5, 6), a: rand(0.04, 0.13),
+        r: rand(3.2, 7.4), a: rand(0.04, 0.13),
         ph: rand(0, 6.283), sp: rand(0.3, 1.1),
         c: rnd() < 0.5 ? 1 : 2, drift: rand(0.008, 0.04)
       });
     }
   }
 
+  /* ---------- 开场：礼物盒 → 炸开 → 归位成树 ---------- */
+  var G_SCALE = 0.145;      // 立方体半边长（树高=1 单位）
+  var G_CY = 0.50;          // 中心高度
+  var giftPts = [];
+
+  function buildGift() {
+    giftPts.length = 0;
+    var i, k, t;
+
+    function push(x, y, z, kind, r, a) {
+      var d = Math.sqrt(x * x + y * y + z * z) || 1;
+      // 归位目标：树体表面附近的一个点
+      var ty = 0.06 + rnd() * 0.90;
+      var tr = radiusAt(ty) * (0.55 + rnd() * 0.50);
+      var ta = rnd() * 6.2832;
+      giftPts.push({
+        x: x, y: y, z: z, kind: kind,
+        r: r, a: a,
+        nx: x / d, ny: y / d, nz: z / d,
+        v: 0.35 + rnd() * 0.65,
+        ph: rnd() * 6.283,
+        tx: Math.cos(ta) * tr, ty: ty, tz: Math.sin(ta) * tr
+      });
+    }
+
+    // 12 条棱（点更密，箱子轮廓才清楚）
+    var C = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+    var E = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    for (i = 0; i < E.length; i++) {
+      var A = C[E[i][0]], B = C[E[i][1]];
+      for (k = 0; k <= 26; k++) {
+        t = k / 26;
+        push(A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t,
+             (A[1] + (B[1] - A[1]) * t) >= 0.9 ? 'lid' : 'edge', 5.5 + rnd() * 3, 0.55 + rnd() * 0.4);
+      }
+    }
+
+    // 四个侧面 + 顶面：稀疏碎光，撑出体积
+    var nrm = [[0,0,1],[0,0,-1],[1,0,0],[-1,0,0]];
+    for (i = 0; i < nrm.length; i++) {
+      var n = nrm[i];
+      for (k = 0; k < 26; k++) {
+        var u = rnd() * 2 - 1, v = rnd() * 2 - 1;
+        if (n[0] !== 0) push(n[0] * 1.01, u, v, 'face', 3.4 + rnd() * 2, 0.16 + rnd() * 0.14);
+        else push(u, v, n[2] * 1.01, 'face', 3.4 + rnd() * 2, 0.16 + rnd() * 0.14);
+      }
+    }
+    for (k = 0; k < 40; k++) push(rnd() * 2 - 1, 1.02, rnd() * 2 - 1, 'lid', 3.6 + rnd() * 2, 0.20 + rnd() * 0.16);
+
+    // 缎带：侧立面的十字带 + 顶面十字
+    for (i = 0; i < nrm.length; i++) {
+      var nn = nrm[i];
+      for (k = 0; k < 40; k++) {
+        var q = rnd() * 2 - 1, w = rnd() * 0.20 - 0.10;
+        if (nn[0] !== 0) {
+          push(nn[0] * 1.02, w, q, 'ribbon', 4.6 + rnd() * 2.4, 0.62);      // 横带
+          push(nn[0] * 1.02, q, w, 'ribbon', 4.6 + rnd() * 2.4, 0.62);      // 竖带
+        } else {
+          push(w, q, nn[2] * 1.02, 'ribbon', 4.6 + rnd() * 2.4, 0.62);
+          push(q, w, nn[2] * 1.02, 'ribbon', 4.6 + rnd() * 2.4, 0.62);
+        }
+      }
+    }
+    for (k = 0; k < 46; k++) {
+      var g1 = rnd() * 2 - 1, g2 = rnd() * 2 - 1;
+      if (Math.abs(g1) < 0.12) push(g1, 1.03, g2, 'ribbon', 4.8 + rnd() * 2, 0.72);
+      else if (Math.abs(g2) < 0.12) push(g1, 1.03, g2, 'ribbon', 4.8 + rnd() * 2, 0.72);
+    }
+
+    // 蝴蝶结：左右两环 + 中心结
+    for (i = 0; i < 2; i++) {
+      var dir = i ? 1 : -1;
+      for (k = 0; k < 30; k++) {
+        var th = (k / 29) * 6.2832;
+        push(dir * (0.20 + 0.18 * Math.cos(th)), 1.09 + 0.14 * Math.sin(th), 0.10 * Math.sin(th * 2),
+             'bow', 4.6 + rnd() * 2.6, 0.85);
+      }
+    }
+    for (k = 0; k < 14; k++) push(rnd() * 0.1 - 0.05, 1.08 + rnd() * 0.07, rnd() * 0.1 - 0.05, 'bow', 6.5, 0.92);
+  }
+
+  // 把盒子的一个局部点投到屏幕（自转 + 缩放 + 抬升）
+  function gProj(x, y, z) {
+    var wx = (x * gCos - z * gSin) * G_SCALE;
+    var wz = (x * gSin + z * gCos) * G_SCALE;
+    var wy = G_CY + y * G_SCALE;
+    project(wx, wy, wz);
+    return [pr[0], pr[1]];
+  }
+  var gCos = 1, gSin = 0;
+
+  function gPoly(pts, fill, stroke, lw, alpha, glow) {
+    if (alpha <= 0.01) return;
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (var i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+    if (stroke) {
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = lw;
+      if (glow) { ctx.shadowColor = 'rgba(255,206,228,0.95)'; ctx.shadowBlur = glow; }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawGift(T, toBloom) {
+    var t0 = 0.06, tOpen = T_HIT, tEnd = tOpen + 2.1;
+    if (T < t0 || T > tEnd) return;
+
+    var appear = easeOutCubic(clamp((T - t0) / 0.45, 0, 1));
+    var openU  = clamp((T - tOpen) / 0.30, 0, 1);
+    var flightE = easeOutCubic(openU);
+    var conv   = clamp((T - tOpen - 0.30) / 1.35, 0, 1);
+    var convE  = smoothstep(conv);
+    var fade   = 1 - clamp((conv - 0.45) / 0.55, 0, 1);
+
+    gCos = Math.cos(0.5 + T * 0.5); gSin = Math.sin(0.5 + T * 0.5);
+
+    /* --- 1) 礼物盒本体：深色盒身 + 发光线框 + 金色缎带 --- */
+    var boxA = appear * (1 - clamp(openU / 0.5, 0, 1));
+    if (boxA > 0.02) {
+      var C8 = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+      var F6 = [[0,1,2,3],[4,5,6,7],[0,1,5,4],[3,2,6,7],[0,3,7,4],[1,2,6,5]];
+      var proj8 = [], i, k;
+      for (i = 0; i < 8; i++) proj8.push(gProj(C8[i][0], C8[i][1], C8[i][2]));
+
+      var order = [];
+      for (i = 0; i < 6; i++) {
+        var s2 = 0;
+        for (k = 0; k < 4; k++) {
+          var pc = C8[F6[i][k]];
+          s2 += pc[0] * gSin + pc[2] * gCos;
+        }
+        order.push([s2 / 4, i]);
+      }
+      order.sort(function (u, v) { return u[0] - v[0]; });
+
+      ctx.globalCompositeOperation = 'source-over';
+
+      if (toBloom) {
+        // 泛光层：只给轮廓加柔光
+        for (var oi2 = 0; oi2 < 6; oi2++) {
+          var qi = F6[order[oi2][1]].map(function (idx) { return proj8[idx]; });
+          gPoly(qi, null, 'rgba(255,196,222,0.30)', 5.5, boxA, 0);
+        }
+        return;
+      }
+
+      // 盒身：后 → 前
+      for (var oi = 0; oi < 6; oi++) {
+        var fi = order[oi][1];
+        var q = F6[fi].map(function (idx) { return proj8[idx]; });
+        var front = order[oi][0] > 0;
+        var shade = front ? 0.62 : 0.34;
+        gPoly(q, 'rgba(44,12,30,' + shade * boxA + ')',
+              'rgba(255,238,246,' + (front ? 0.90 : 0.42) * boxA + ')',
+              front ? 1.4 : 1.0, 1, front ? 7 : 3);
+
+        if (!front) continue;           // 缎带只画正面，避免前后错乱
+
+        var fc = C8[F6[fi][0]], ax = C8[F6[fi][1]], ay = C8[F6[fi][3]];
+        var bx = ax[0] - fc[0], by = ax[1] - fc[1], bz = ax[2] - fc[2];
+        var dx = ay[0] - fc[0], dy = ay[1] - fc[1], dz = ay[2] - fc[2];
+        function fpt(u2, v2) {
+          return gProj(fc[0] + bx * u2 + dx * v2,
+                       fc[1] + by * u2 + dy * v2,
+                       fc[2] + bz * u2 + dz * v2);
+        }
+        var bw = 0.15;
+        gPoly([fpt(0.5 - bw, 0.02), fpt(0.5 + bw, 0.02), fpt(0.5 + bw, 0.98), fpt(0.5 - bw, 0.98)],
+              'rgba(255,196,126,' + 0.30 * boxA + ')', 'rgba(255,236,190,' + 0.95 * boxA + ')', 1.2, 1, 8);
+        gPoly([fpt(0.02, 0.5 - bw), fpt(0.98, 0.5 - bw), fpt(0.98, 0.5 + bw), fpt(0.02, 0.5 + bw)],
+              'rgba(255,196,126,' + 0.30 * boxA + ')', 'rgba(255,236,190,' + 0.95 * boxA + ')', 1.2, 1, 8);
+      }
+
+      // 盒盖边 + 蝴蝶结
+      var lidL = gProj(-1, 0.98, -1), lidR = gProj(1, 0.98, 1);
+      ctx.globalAlpha = 0.8 * boxA;
+      ctx.strokeStyle = 'rgba(255,244,232,0.9)';
+      ctx.lineWidth = 1.4;
+      ctx.shadowColor = 'rgba(255,206,228,0.9)'; ctx.shadowBlur = 8;
+      ctx.beginPath(); ctx.moveTo(lidL[0], lidL[1]); ctx.lineTo(lidR[0], lidR[1]); ctx.stroke();
+      ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+
+      var bowC = gProj(0, 1.14, 0);
+      var rr = Math.max(7, TH * G_SCALE * 0.40);
+      for (i = 0; i < 2; i++) {
+        ctx.globalAlpha = 0.92 * boxA;
+        ctx.strokeStyle = 'rgba(255,238,196,0.95)';
+        ctx.lineWidth = 2.0;
+        ctx.shadowColor = 'rgba(255,214,226,0.95)'; ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.ellipse(bowC[0] + (i ? 1 : -1) * rr * 0.5, bowC[1],
+                    rr * 0.46, rr * 0.32, (i ? -0.5 : 0.5), 0, 6.2832);
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+    }
+  }
+
   function buildBurst() {
     burst.length = 0;
-    var n = isMobile ? 200 : 340;
+    var n = isMobile ? 280 : 460;
     for (var i = 0; i < n; i++) {
       var th = rnd() * 6.283;
       var ph = Math.acos(2 * rnd() - 1);
       burst.push({
         dx: Math.sin(ph) * Math.cos(th), dy: Math.cos(ph) * 0.5, dz: Math.sin(ph) * Math.sin(th),
-        v: rand(0.10, 0.50), r: rand(4, 10), a: rand(0.3, 0.8),
+        v: rand(0.35, 1.05), r: rand(8, 18), a: rand(0.35, 0.85),
         c: rnd() < 0.4 ? 1 : (rnd() < 0.6 ? 2 : 3)
       });
     }
@@ -312,8 +559,8 @@
     FOCAL = TH * 2.7;
 
     bgGrad = ctx.createRadialGradient(CX, CY - TH * 0.16, TH * 0.02, CX, CY, Math.max(W, H) * 0.80);
-    bgGrad.addColorStop(0, 'rgba(58,10,44,0.80)');
-    bgGrad.addColorStop(0.40, 'rgba(24,4,20,0.72)');
+    bgGrad.addColorStop(0, 'rgba(64,22,42,0.80)');
+    bgGrad.addColorStop(0.40, 'rgba(30,12,24,0.72)');
     bgGrad.addColorStop(1, 'rgba(5,2,8,0)');
 
     vigGrad = ctx.createRadialGradient(CX, CY, Math.min(W, H) * 0.30, CX, CY, Math.max(W, H) * 0.82);
@@ -326,51 +573,67 @@
   }
 
   /* ================= 标题 ================= */
-  var titleCv = null, titleW = 0, titleH = 0;
+  var titleCv = null, titleW = 0, titleH = 0, titleFs = 40;
+
+  function titleFont(size) {
+    return '400 ' + size + 'px "FlowScript", Georgia, "Times New Roman", serif';
+  }
+
   function buildTitle() {
-    var fs = clamp(W * 0.040, 16, 42);
     var text = 'Merry Christmas';
-    var track = fs * 0.22;
+    // 手写体偏细长，字号给大一些
+    var fs = clamp(W * 0.062, 26, 74);
+    titleFs = fs;
 
     var mc = document.createElement('canvas');
     var mx = mc.getContext('2d');
-    mx.font = '400 ' + fs + 'px Georgia, "Times New Roman", serif';
-    var chars = text.split(''), total = 0, i;
-    for (i = 0; i < chars.length; i++) total += mx.measureText(chars[i]).width + (i ? track : 0);
+    mx.font = titleFont(fs);
+    var tw = mx.measureText(text).width;
+    if (!isFinite(tw) || tw < fs) tw = fs * 8;     // 字体未就绪时的兜底
 
-    var pad = fs * 1.7;
-    titleW = Math.ceil(total + pad * 2);
-    titleH = Math.ceil(fs * 3.4);
-    mc.width = titleW * DPR; mc.height = titleH * DPR;
+    var padX = fs * 0.55, padY = fs * 0.75;
+    titleW = Math.ceil(tw + padX * 2);
+    titleH = Math.ceil(fs * 1.9 + padY * 2);
+    mc.width = Math.ceil(titleW * DPR);
+    mc.height = Math.ceil(titleH * DPR);
     mx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    mx.textAlign = 'center';
     mx.textBaseline = 'middle';
-    mx.font = '400 ' + fs + 'px Georgia, "Times New Roman", serif';
+    mx.font = titleFont(fs);
 
-    var baseY = titleH / 2, x = pad;
-    // 粉色泛光
-    mx.fillStyle = 'rgba(255,180,226,0.5)';
-    mx.shadowColor = 'rgba(255,70,175,0.95)';
-    mx.shadowBlur = fs * 0.9;
-    for (i = 0; i < chars.length; i++) {
-      mx.fillText(chars[i], x, baseY); mx.fillText(chars[i], x, baseY);
-      x += mx.measureText(chars[i]).width + track;
-    }
-    // 清晰字形
-    mx.shadowColor = 'rgba(255,110,195,0.9)';
-    mx.shadowBlur = fs * 0.22;
-    mx.fillStyle = 'rgba(255,248,253,0.97)';
-    x = pad;
-    for (i = 0; i < chars.length; i++) {
-      mx.fillText(chars[i], x, baseY);
-      x += mx.measureText(chars[i]).width + track;
-    }
+    var cxp = titleW / 2, cyp = titleH / 2;
+
+    // 三层光：外圈粉、内圈白金、中心白字
+    mx.fillStyle = 'rgba(255,214,226,0.55)';
+    mx.shadowColor = 'rgba(255,132,178,0.9)';
+    mx.shadowBlur = fs * 1.05;
+    mx.fillText(text, cxp, cyp);
+    mx.fillText(text, cxp, cyp);
+
+    mx.fillStyle = 'rgba(255,246,236,0.80)';
+    mx.shadowColor = 'rgba(255,206,178,0.85)';
+    mx.shadowBlur = fs * 0.42;
+    mx.fillText(text, cxp, cyp);
+
+    mx.shadowColor = 'rgba(255,150,190,0.55)';
+    mx.shadowBlur = fs * 0.12;
+    mx.fillStyle = 'rgba(255,252,250,1)';
+    mx.fillText(text, cxp, cyp);
+
     titleCv = mc;
+  }
+
+  // 字体就绪后重绘一次，保证是手写体
+  if (document.fonts && document.fonts.load) {
+    document.fonts.load(titleFont(48), 'Merry Christmas').then(function () {
+      buildTitle();
+    }).catch(function () {});
   }
 
   /* ================= 相机 / 交互 ================= */
   var rotY = 0.35, rotVel = 0.15, zoom = 1, zoomTarget = 1;
   var SELF_SPIN = 0.15;
-  var dragging = false, lastX = 0, dragVel = 0, lastMoveT = 0, lastTapT = 0;
+  var dragging = false, lastX = 0, lastY = 0, dragVel = 0, lastMoveT = 0, lastTapT = 0;
   var T0 = 0;
   function now2() { return performance.now(); }
 
@@ -389,7 +652,7 @@
     if (cv.setPointerCapture) { try { cv.setPointerCapture(e.pointerId); } catch (err) {} }
 
     if (pointerCount === 1) {
-      dragging = true; lastX = e.clientX; dragVel = 0;
+      dragging = true; lastX = e.clientX; lastY = e.clientY; dragVel = 0;
       lastMoveT = performance.now();
       downX = e.clientX; downY = e.clientY; downT = performance.now(); moved = 0;
       cv.classList.add('dragging');
@@ -417,10 +680,12 @@
     if (!dragging) return;
 
     var dx = e.clientX - lastX;
-    lastX = e.clientX;
-    moved += Math.abs(dx);
+    var dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    moved += Math.abs(dx) + Math.abs(dy);
     rotY += dx * 0.0072;
     dragVel = dx * 0.0072 * 60;
+    tilt = clamp(tilt + dy * 0.0022, -0.32, 0.32);
     lastMoveT = performance.now();
   });
 
@@ -440,6 +705,13 @@
   cv.addEventListener('pointerup', endPointer);
   cv.addEventListener('pointercancel', endPointer);
   cv.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  // 触屏浏览器：拦掉系统手势缩放 / 边缘回弹，避免和页面交互打架
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (ev) {
+    document.addEventListener(ev, function (e) { e.preventDefault(); }, { passive: false });
+  });
+  document.addEventListener('touchmove', function (e) {
+    if (e.target === cv) e.preventDefault();
+  }, { passive: false });
 
   cv.addEventListener('wheel', function (e) {
     e.preventDefault();
@@ -461,6 +733,7 @@
 
   /* ================= 渲染 ================= */
   var cosR = 1, sinR = 0;
+  var tilt = 0, cosT = 1, tanT = 0;
   var pr = [0, 0, 1];
   var stride = 1, frameAcc = 0, frameN = 0, lastFrame = 0;
 
@@ -488,7 +761,8 @@
     var rz = x * sinR + z * cosR;
     var persp = FOCAL / (FOCAL + rz * TH);
     pr[0] = CX + rx * TH * persp * zoom;
-    pr[1] = CY - (y - 0.37) * TH * persp * zoom;
+    // 竖直方向叠加俯仰：远处上移，形成从小往上看的立体感
+    pr[1] = CY - (y - 0.37) * TH * persp * zoom * cosT - rz * TH * tanT * persp * zoom;
     pr[2] = persp;
   }
 
@@ -504,22 +778,26 @@
     ctx.drawImage(spr, x - size, y - size, size * 2, size * 2);
   }
 
+  var TIME_SPEED = 1.0;   // 可调速：>1 更快
+  var FREEZE_T = (function () { var m = /[?&]t=([0-9.]+)/.exec(location.search); return m ? parseFloat(m[1]) : null; })();
   function render(now) {
     adapt(now);
-    var T = (now - T0) / 1000;
+    var T = (now - T0) / 1000 * TIME_SPEED;
+    if (FREEZE_T !== null) T = FREEZE_T;
 
     /* --- 相机 --- */
     if (!dragging) {
       if (performance.now() - lastMoveT < 90 && Math.abs(dragVel) > 0.02) {
         rotY += dragVel * 0.016;
         dragVel *= 0.90;
-      } else {
+      } else if (performance.now() - lastHandT > 500) {
         rotVel += (SELF_SPIN - rotVel) * 0.02;
         rotY += rotVel * 0.016;
       }
     }
     zoom += (zoomTarget - zoom) * 0.08;
     cosR = Math.cos(rotY); sinR = Math.sin(rotY);
+    cosT = Math.cos(tilt); tanT = Math.tan(tilt);
 
     /* --- 背景 --- */
     ctx.globalCompositeOperation = 'source-over';
@@ -535,7 +813,7 @@
       var s = stars[i];
       var tw = 0.5 + 0.5 * Math.sin(T * s.sp + s.ph);
       ctx.globalAlpha = s.a * tw;
-      ctx.fillStyle = '#ffe6f6';
+      ctx.fillStyle = '#fff4ec';
       ctx.beginPath();
       ctx.arc(s.x, s.y, s.r, 0, 6.283);
       ctx.fill();
@@ -546,17 +824,23 @@
     bctx.clearRect(0, 0, bc.width, bc.height);
     bctx.globalCompositeOperation = 'lighter';
 
-    /* --- 环境微尘 --- */
-    for (i = 0; i < ambient.length; i++) {
-      var am = ambient[i];
-      project(am.x, am.y + Math.sin(T * am.sp + am.ph) * am.drift, am.z);
-      var amp = 0.6 + 0.4 * Math.sin(T * am.sp * 1.7 + am.ph);
-      bloom(SPR[am.c], pr[0], pr[1], am.r * pr[2] * 1.6, am.a * amp);
+    /* --- 环境微尘（树成形后才浮现，避免开场糊住礼物盒） --- */
+    var treeIn = clamp((T - T_GATHER - 1.0) / 1.6, 0, 1);
+    var treeInS = smoothstep(treeIn);
+    if (treeInS > 0.01) {
+      for (i = 0; i < ambient.length; i++) {
+        var am = ambient[i];
+        project(am.x, am.y + Math.sin(T * am.sp + am.ph) * am.drift, am.z);
+        var amp = 0.6 + 0.4 * Math.sin(T * am.sp * 1.7 + am.ph);
+        bloom(SPR[am.c], pr[0], pr[1], am.r * pr[2] * 1.6, am.a * amp * treeInS);
+      }
     }
 
     /* --- 树底光池 --- */
-    project(0, -0.008, 0);
-    bloom(HALO, pr[0], pr[1], 150 * pr[2], 0.10 + 0.02 * Math.sin(T * 1.3));
+    if (treeInS > 0.01) {
+      project(0, -0.008, 0);
+      bloom(HALO, pr[0], pr[1], 150 * pr[2], (0.10 + 0.02 * Math.sin(T * 1.3)) * treeInS);
+    }
 
     /* --- 树体尘埃 --- */
     for (i = 0; i < dust.length; i++) {
@@ -630,7 +914,7 @@
       for (i = 0; i + seg * 2 < pts.length; i += seg) {
         var a3 = Math.min(pts[i + 2], pts[i + 2 + seg]);
         if (a3 <= 0.02) continue;
-        ctx.strokeStyle = 'rgba(255,220,242,' + (0.22 * a3).toFixed(3) + ')';
+        ctx.strokeStyle = 'rgba(255,246,236,' + (0.24 * a3).toFixed(3) + ')';
         ctx.beginPath();
         ctx.moveTo(pts[i], pts[i + 1]);
         ctx.lineTo(pts[i + seg], pts[i + seg + 1]);
@@ -638,10 +922,10 @@
       }
     }
 
-    /* --- 顶星 / 流星 / 爆散 的泛光部分 --- */
+    /* --- 顶星 / 礼物 / 爆散 的泛光部分 --- */
     drawTopStar(T, true);
-    drawComet(T, true);
-    if (T > T_HIT) drawBurst(T - T_HIT, true);
+    if (location.search.indexOf('nogift') < 0) drawGift(T, true);
+    if (T > T_HIT && location.search.indexOf('noburst') < 0) drawBurst(T - T_HIT, true);
 
     /* --- 整层泛光合成 --- */
     ctx.globalCompositeOperation = 'lighter';
@@ -650,9 +934,9 @@
     ctx.drawImage(bc, 0, 0, bc.width, bc.height, 0, 0, W, H);
     ctx.globalAlpha = 1;
 
-    /* --- 流星 / 爆散 / 顶星 的锐利部分 --- */
-    drawComet(T, false);
-    if (T > T_HIT) drawBurst(T - T_HIT, false);
+    /* --- 礼物 / 爆散 / 顶星 的锐利部分 --- */
+    if (location.search.indexOf('nogift') < 0) drawGift(T, false);
+    if (T > T_HIT && location.search.indexOf('noburst') < 0) drawBurst(T - T_HIT, false);
     drawTopStar(T, false);
 
     /* --- 飘雪 --- */
@@ -665,15 +949,22 @@
     ctx.fillRect(0, 0, W, H);
 
     /* --- 标题 --- */
-    var tp = clamp((T - T_TITLE) / 2.0, 0, 1);
+    var tp = clamp((T - T_TITLE) / 2.2, 0, 1);
     if (tp > 0 && titleCv) {
       var ease = smoothstep(tp);
-      var ty = CY + TH * 0.552;
+      var bob = Math.sin(T * 0.85) * 3.2 + Math.sin(T * 1.9) * 1.1;
+      var ang = Math.sin(T * 0.52) * 0.012;
+      var ty = CY + TH * 0.605;
+      var tw2 = titleW * (0.965 + 0.035 * ease);
+      var th2 = titleH * (0.965 + 0.035 * ease);
+
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = ease * 0.92;
-      var tw2 = titleW * (0.985 + 0.015 * ease);
-      var th2 = titleH * (0.985 + 0.015 * ease);
-      ctx.drawImage(titleCv, CX - tw2 / 2, ty - th2 / 2, tw2, th2);
+      ctx.save();
+      ctx.translate(CX, ty + bob);
+      ctx.rotate(ang);
+      ctx.globalAlpha = ease * 1.0;
+      ctx.drawImage(titleCv, -tw2 / 2, -th2 / 2, tw2, th2);
+      ctx.restore();
       ctx.globalAlpha = 1;
     }
 
@@ -752,16 +1043,16 @@
     if (!toBloom) ctx.globalCompositeOperation = 'lighter';
     var flash = clamp(1 - dt / 0.30, 0, 1);
     if (flash > 0) {
-      project(0, 0.62, 0);
+      project(0, 0.50, 0);
       if (toBloom) bloom(HALO, pr[0], pr[1], 80 * pr[2] * (0.5 + flash), 0.5 * flash * flash);
       else sharp(HALO, pr[0], pr[1], 80 * pr[2] * (0.5 + flash), 0.45 * flash * flash);
     }
-    var exp = (1 - Math.exp(-dt * 2.0)) / 2.0;
-    var life = clamp(1 - dt / 2.2, 0, 1);
+    var exp = Math.min(dt * 1.35, 1.55);
+    var life = clamp(1 - dt / 1.9, 0, 1);
     for (var i = 0; i < burst.length; i++) {
       var b = burst[i];
-      var r = b.v * exp + 0.015;
-      project(b.dx * r, 0.62 + b.dy * r * 1.4, b.dz * r);
+      var r = b.v * exp * 0.62 + 0.015;
+      project(b.dx * r, 0.50 + b.dy * r * 1.2, b.dz * r);
       var al = b.a * life * life;
       if (toBloom) bloom(SPR[b.c], pr[0], pr[1], b.r * pr[2] * (0.6 + 0.4 * life), al * 0.9);
       else if (i % 5 === 0) sharp(SPR[1], pr[0], pr[1], b.r * pr[2] * 0.35, al * 0.8);
@@ -782,12 +1073,182 @@
       if (f.x < -30) f.x = W + 20;
       else if (f.x > W + 30) f.x = -20;
       ctx.globalAlpha = f.a * (0.7 + 0.3 * Math.sin(T * 1.6 + f.ph));
-      ctx.fillStyle = '#ffeaf7';
+      ctx.fillStyle = '#fff8f2';
       ctx.beginPath();
       ctx.arc(f.x, f.y, f.r, 0, 6.283);
       ctx.fill();
     }
   }
+
+  /* ================= 摄像头手势控制 ================= */
+  var camOn = false, camLoaded = false, hands = null, camObj = null;
+  var videoEl = document.getElementById('camVideo');
+  var fxEl = document.getElementById('camFx');
+  var fxCtx = fxEl.getContext('2d');
+  var camWrap = document.getElementById('camWrap');
+  var camBtn = document.getElementById('camBtn');
+  var camTip = document.getElementById('camTip');
+  var hPrev = null, handSeen = 0, openHold = 0, lastHandT = 0;
+
+  var MP_VER = '0.4.1675469240';
+  var MP_BASE = 'https://fastly.jsdelivr.net/npm/@mediapipe/hands@' + MP_VER + '/';
+
+  function loadScript(src) {
+    return new Promise(function (res, rej) {
+      var sc = document.createElement('script');
+      sc.src = src; sc.crossOrigin = 'anonymous';
+      sc.onload = res; sc.onerror = function () { rej(new Error('load fail: ' + src)); };
+      document.head.appendChild(sc);
+    });
+  }
+
+  function tipText(t) {
+    camTip.textContent = t;
+    camTip.classList.add('on');
+    clearTimeout(camTip._t);
+    camTip._t = setTimeout(function () { camTip.classList.remove('on'); }, 4200);
+  }
+
+  function dist(a, b) {
+    var dx = a.x - b.x, dy = a.y - b.y;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  function onHands(res) {
+    var now = performance.now();
+    var lms = res.multiHandLandmarks && res.multiHandLandmarks[0];
+
+    fxCtx.clearRect(0, 0, fxEl.width, fxEl.height);
+    if (!lms) { hPrev = null; openHold = 0; return; }
+
+    handSeen = now; lastHandT = now;
+
+    // 预览窗骨架
+    fxCtx.strokeStyle = 'rgba(255,220,235,.85)';
+    fxCtx.lineWidth = 2;
+    var bones = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+                 [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+    for (var i = 0; i < bones.length; i++) {
+      var a = lms[bones[i][0]], b = lms[bones[i][1]];
+      fxCtx.beginPath();
+      fxCtx.moveTo(a.x * fxEl.width, a.y * fxEl.height);
+      fxCtx.lineTo(b.x * fxEl.width, b.y * fxEl.height);
+      fxCtx.stroke();
+    }
+    fxCtx.fillStyle = 'rgba(255,246,238,.95)';
+    for (i = 0; i < lms.length; i += 2) {
+      fxCtx.beginPath();
+      fxCtx.arc(lms[i].x * fxEl.width, lms[i].y * fxEl.height, 2.4, 0, 6.283);
+      fxCtx.fill();
+    }
+
+    // 掌心（中指根）作为控制点，镜像后与手感一致
+    var px = 1 - lms[9].x, py = lms[9].y;
+
+    if (hPrev) {
+      var dx = px - hPrev.x, dy = py - hPrev.y;
+      if (Math.abs(dx) < 0.35) rotY += dx * 5.0;
+      tilt = clamp(tilt + dy * 1.7, -0.34, 0.34);
+    }
+    hPrev = { x: px, y: py };
+
+    // 捏合缩放：拇指尖↔食指尖 相对 手掌尺寸
+    var handSize = dist(lms[0], lms[9]) || 0.001;
+    var ratio = dist(lms[4], lms[8]) / handSize;
+    if (ratio < 1.5) {
+      var target = clamp(0.72 + (ratio - 0.28) * 0.62, 0.62, 1.5);
+      zoomTarget += (target - zoomTarget) * 0.18;
+    }
+
+    // 张开手掌并保持 -> 重播
+    var up = 0;
+    var pairs = [[8,6],[12,10],[16,14],[20,18]];
+    for (i = 0; i < pairs.length; i++) {
+      if (lms[pairs[i][0]].y < lms[pairs[i][1]].y - 0.015) up++;
+    }
+    if (up >= 4 && ratio > 0.55) {
+      openHold += 1;
+      if (openHold > 26) { replay(); openHold = 0; tipText('已重播'); }
+    } else {
+      openHold = Math.max(0, openHold - 2);
+    }
+  }
+
+  function startCam() {
+    camBtn.textContent = '··· 启动中';
+    camBtn.disabled = true;
+
+    var ready = camLoaded ? Promise.resolve() : loadScript(MP_BASE + 'hands.js');
+    ready.then(function () {
+      if (!window.Hands) throw new Error('Hands 未就绪');
+      hands = new window.Hands({ locateFile: function (f) { return MP_BASE + f; } });
+      hands.setOptions({
+        maxNumHands: 1, modelComplexity: 0,
+        minDetectionConfidence: 0.6, minTrackingConfidence: 0.6
+      });
+      hands.onResults(onHands);
+      camLoaded = true;
+
+      fxEl.width = 168; fxEl.height = 126;
+      camWrap.classList.add('on');
+      camBtn.classList.add('on');
+      camBtn.disabled = false;
+      camBtn.textContent = '● 手势已开启';
+
+      return hands.send({ image: videoEl }); // 预热
+    }).then(function () {
+      return navigator.mediaDevices.getUserMedia({
+        video: { width: 640, height: 480, facingMode: 'user' }, audio: false
+      });
+    }).then(function (stream) {
+      videoEl.srcObject = stream;
+      return videoEl.play();
+    }).then(function () {
+      camOn = true;
+      camBtn.textContent = '● 手势已开启';
+      tipText('抬起手左右移动试试');
+      pump();
+    }).catch(function (err) {
+      console.warn(err);
+      camOn = false;
+      camBtn.classList.remove('on');
+      camBtn.disabled = false;
+      camBtn.textContent = '✦ 手势控制（摄像头）';
+      camWrap.classList.remove('on');
+      tipText('摄像头不可用：' + (err && err.name ? err.name : '未知原因') + '，请允许摄像头权限');
+    });
+  }
+
+  var pumping = false;
+  function pump() {
+    if (pumping || !camOn) return;
+    pumping = true;
+    (function step() {
+      if (!camOn) { pumping = false; return; }
+      var p = videoEl.readyState >= 2 ? hands.send({ image: videoEl }) : Promise.resolve();
+      Promise.resolve(p).catch(function () {}).then(function () {
+        setTimeout(step, 33);
+      });
+    })();
+  }
+
+  function stopCam() {
+    camOn = false;
+    camWrap.classList.remove('on');
+    camBtn.classList.remove('on');
+    camBtn.textContent = '✦ 手势控制（摄像头）';
+    if (videoEl.srcObject) {
+      videoEl.srcObject.getTracks().forEach(function (t) { t.stop(); });
+      videoEl.srcObject = null;
+    }
+    if (hands && hands.close) { try { hands.close(); } catch (e) {} }
+    hands = null; camLoaded = false;
+    hPrev = null;
+  }
+
+  camBtn.addEventListener('click', function () {
+    if (camOn) stopCam(); else startCam();
+  });
 
   /* ================= 启动 ================= */
   function loop(now) {
@@ -799,6 +1260,7 @@
 
   resize();
   buildTree();
+  buildGift();
   buildBurst();
   T0 = performance.now();
   requestAnimationFrame(loop);
